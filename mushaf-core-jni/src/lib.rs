@@ -47,13 +47,20 @@ fn jstr(env: &mut JNIEnv, s: String) -> jstring {
     }
 }
 
+// A 200 comes back as the body itself, so the shell gets the JSON directly.
+// Anything else comes back as {"status":N,"error":"..."} and never as a body.
 fn reply(env: &mut JNIEnv, status: u16, body: &str) -> jstring {
-    let s = format!(
-        "{{\"status\":{},\"body\":\"{}\"}}",
-        status,
-        mushaf_core::api::esc(body)
-    );
-    jstr(env, s)
+    if status == 200 {
+        return jstr(env, body.to_string());
+    }
+    jstr(
+        env,
+        format!(
+            "{{\"status\":{},\"error\":\"{}\"}}",
+            status,
+            mushaf_core::api::esc(body)
+        ),
+    )
 }
 
 fn fail(env: &mut JNIEnv, error: &str) -> jstring {
