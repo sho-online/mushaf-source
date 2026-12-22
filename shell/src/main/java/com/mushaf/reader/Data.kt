@@ -23,18 +23,13 @@ class QuranData(private val ctx: Context) {
 
     /** مواضع الوقف لكل آية (فهرس الكلمة اللي بعدها وقف) — من خريطة مشروع تنزيل. */
     fun waqfOf(surah: Int, ayah: Int): List<Int> {
-        val m = waqfMap ?: try {
-            val t = ctx.assets.open("waqf_positions.json").bufferedReader().use { it.readText() }
-            JSONObject(t).also { waqfMap = it }
-        } catch (e: Throwable) {
-            android.util.Log.w("mushaf", "[mushaf] waqf map missing: " + e.javaClass.simpleName)
-            waqfMap = JSONObject()
-            waqfMap!!
-        }
-        val a = m.optJSONArray(surah.toString() + ":" + ayah) ?: return emptyList()
-        val out = ArrayList<Int>(a.length())
-        for (i in 0 until a.length()) out.add(a.optInt(i))
-        return out
+        val body = Core.call("GET", "/api/waqf/$surah/$ayah") ?: return emptyList()
+        return try {
+            val a = JSONObject(body).getJSONArray("words")
+            val out = ArrayList<Int>(a.length())
+            for (i in 0 until a.length()) out.add(a.getInt(i))
+            out
+        } catch (e: Throwable) { emptyList() }
     }
 
     fun surahName(n: Int): String = surahList().firstOrNull { it.n == n }?.name ?: ""
@@ -43,7 +38,7 @@ class QuranData(private val ctx: Context) {
         surahs?.let { return it }
         val out = ArrayList<SurahInfo>()
         try {
-            val text = ctx.assets.open("surah_pages.json").bufferedReader().use { it.readText() }
+            val text = Core.call("GET", "/api/surahs") ?: ""
             val arr = JSONArray(text)
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
@@ -98,20 +93,10 @@ class QuranData(private val ctx: Context) {
 
     /** نص الآية من نص المصحف (سورة|آية|نص). */
     fun ayahText(surah: Int, ayah: Int): String {
-        quran?.let { return it[surah.toString() + ":" + ayah] ?: "" }
-        val m = HashMap<String, String>()
-        try {
-            ctx.assets.open("quran_uthmani.txt").bufferedReader().useLines { lines ->
-                for (ln in lines) {
-                    val a = ln.split('|')
-                    if (a.size >= 3) m[a[0] + ":" + a[1]] = a[2]
-                }
-            }
-        } catch (t: Throwable) { }
-        quran = m
-        // النص منقول زي ما هو من مصحف المدينة (نفس ترميز خط KFGQPC) — مفيش أي تحويل
+        // النص من الكور زي ما هو من مصحف المدينة (نفس ترميز خط KFGQPC) — مفيش أي تحويل
         // ولا حذف علامات: التطويل والعلامات الصغيرة جزء من الرسم.
-        return m[surah.toString() + ":" + ayah] ?: ""
+        val body = Core.call("GET", "/api/ayah/$surah/$ayah") ?: return ""
+        return try { JSONObject(body).optString("t", "") } catch (t: Throwable) { "" }
     }
 
     /** نطاق أوسع بآية من كل ناحية للوحة التفسير/الإعراب لحد ما أرقام الآيات تتأكد. */
@@ -134,8 +119,7 @@ class QuranData(private val ctx: Context) {
     private fun pad3(n: Int): String = n.toString().padStart(3, '0')
 
     fun tafsirOf(surah: Int): JSONArray? = try {
-        val text = ctx.assets.open("tafsir/" + pad3(surah) + ".json")
-            .bufferedReader().use { it.readText() }
+        val text = Core.call("GET", "/api/tafsir/" + surah) ?: ""
         JSONArray(text)
     } catch (t: Throwable) {
         android.util.Log.w("mushaf", "[mushaf] tafsir load failed surah=" + surah, t)

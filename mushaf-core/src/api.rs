@@ -38,6 +38,12 @@ pub fn handle_api(store: &Store, method: &str, path: &str, body: &[u8]) -> (u16,
         ["api", "state"] => (200, state(store)),
         ["api", "surahs"] => raw(store, "surah_pages.json"),
         ["api", "adhkar"] => raw(store, "adhkar.json"),
+        ["api", "tafsir-map"] => raw(store, "tafsir_v2.json"),
+        ["api", "irab-map"] => raw(store, "irab_v2.json"),
+        ["api", "waqf", s, a] => match (s.parse::<u32>(), a.parse::<u32>()) {
+            (Ok(surah), Ok(ayah)) => waqf_json(store, surah, ayah),
+            _ => (400, b"{\"ok\":false,\"error\":\"ayah\"}".to_vec()),
+        },
         ["api", "stories"] => raw(store, "stories.json"),
         ["api", "quran", n] => match n.parse::<u32>() {
             Ok(surah) => surah_json(store, surah),
@@ -60,8 +66,11 @@ pub fn handle_api(store: &Store, method: &str, path: &str, body: &[u8]) -> (u16,
         },
         ["api", "prayers"] => prayers_json(query),
         ["api", "hijri"] => hijri_json(query),
+        ["api", "hijri", "to-greg"] => hijri_to_greg_json(query),
+        ["api", "prayers", "raw"] => prayers_raw_json(query),
         ["api", "imsakiya"] => imsakiya_json(query),
         ["api", "imsakiya", "cities"] => cities_json(),
+        ["api", "imsakiya", "raw"] => imsakiya_raw_json(query),
         ["api", "ramadan"] => ramadan_json(query),
         _ => (404, b"{\"ok\":false,\"error\":\"route\"}".to_vec()),
     }
@@ -107,6 +116,38 @@ fn state(store: &Store) -> Vec<u8> {
         rect_total
     )
     .into_bytes()
+}
+
+/// Word positions where a waqf falls for one ayah: {"ok":true,"words":[..]}.
+fn waqf_json(store: &Store, surah: u32, ayah: u32) -> (u16, Vec<u8>) {
+    let text = match store.read_text("waqf_positions.json") {
+        Some(t) => t,
+        None => return (500, b"{\"ok\":false,\"error\":\"waqf_positions.json\"}".to_vec()),
+    };
+    let key = format!("\"{}:{}\"", surah, ayah);
+    let i = match text.find(&key) {
+        Some(i) => i,
+        None => return (200, b"{\"ok\":true,\"words\":[]}".to_vec()),
+    };
+    let rest = &text[i + key.len()..];
+    let open = match rest.find('[') {
+        Some(o) => o,
+        None => return (200, b"{\"ok\":true,\"words\":[]}".to_vec()),
+    };
+    let close = match rest[open..].find(']') {
+        Some(c) => open + c,
+        None => return (200, b"{\"ok\":true,\"words\":[]}".to_vec()),
+    };
+    let inner = &rest[open + 1..close];
+    let nums: Vec<String> = inner
+        .split(',')
+        .filter_map(|v| v.trim().parse::<i64>().ok())
+        .map(|v| v.to_string())
+        .collect();
+    (
+        200,
+        format!("{{\"ok\":true,\"words\":[{}]}}", nums.join(",")).into_bytes(),
+    )
 }
 
 fn surah_name(store: &Store, surah: u32) -> Option<String> {
@@ -301,6 +342,48 @@ fn hijri_json(query: &str) -> (u16, Vec<u8>) {
     )
 }
 
+fn hijri_to_greg_json(query: &str) -> (u16, Vec<u8>) {
+    let hy = int(query, "hy").unwrap_or(1448) as i32;
+    let hm = int(query, "hm").unwrap_or(1) as i32;
+    let hd = int(query, "hd").unwrap_or(1) as i32;
+    if !(1..=12).contains(&hm) || hd < 1 || hd > 30 {
+        return (400, b"{\"ok\":false,\"error\":\"hijri date\"}".to_vec());
+    }
+    let (gy, gm, gd) = hijri::to_gregorian(hy, hm, hd);
+    let dim = hijri::days_in_month(hy, hm);
+    (
+        200,
+        format!(
+            "{{\"ok\":true,\"hy\":{},\"hm\":{},\"hd\":{},\"y\":{},\"m\":{},\"d\":{},\"days_in_month\":{}}}",
+            hy, hm, hd, gy, gm, gd, dim
+        )
+        .into_bytes(),
+    )
+}
+
+fn prayers_raw_json(query: &str) -> (u16, Vec<u8>) {
+    let lat = num(query, "lat").unwrap_or(prayers::DEFAULT_LAT);
+    let lon = num(query, "lon").unwrap_or(prayers::DEFAULT_LON);
+    let tz = num(query, "tz").unwrap_or(0.0);
+    let (y, mo, d) = date_of(query);
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
+        return (400, b"{\"ok\":false,\"error\":\"date\"}".to_vec());
+    }
+    let fajr = num(query, "fajr").unwrap_or(19.5);
+    let isha = num(query, "isha").unwrap_or(17.5);
+    let isha_min = int(query, "ishaMin").unwrap_or(0) as i32;
+    let r = prayers::raw_angles(lat, lon, tz, y, mo, d, fajr, isha, isha_min);
+    let raws: Vec<String> = r.iter().map(|v| format!("{:.6}", v)).collect();
+    (
+        200,
+        format!(
+            "{{\"ok\":true,\"lat\":{},\"lon\":{},\"tz\":{},\"y\":{},\"m\":{},\"d\":{},\"raw\":[{}]}}",
+            lat, lon, tz, y, mo, d, raws.join(",")
+        )
+        .into_bytes(),
+    )
+}
+
 fn cities_json() -> (u16, Vec<u8>) {
     let cities: Vec<String> = CITIES
         .iter()
@@ -369,6 +452,33 @@ fn imsakiya_json(query: &str) -> (u16, Vec<u8>) {
             esc(imsakiya::LABELS[label_i]),
             secs,
             esc(&imsakiya::clock_of(secs))
+        )
+        .into_bytes(),
+    )
+}
+
+fn imsakiya_raw_json(query: &str) -> (u16, Vec<u8>) {
+    let lat = num(query, "lat").unwrap_or(prayers::DEFAULT_LAT);
+    let lon = num(query, "lon").unwrap_or(prayers::DEFAULT_LON);
+    let tz = num(query, "tz").unwrap_or(0.0);
+    let (y, mo, d) = date_of(query);
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
+        return (400, b"{\"ok\":false,\"error\":\"date\"}".to_vec());
+    }
+    let fajr = num(query, "fajr").unwrap_or(19.5);
+    let isha = num(query, "isha").unwrap_or(17.5);
+    let isha_min = int(query, "ishaMin").unwrap_or(0) as i32;
+    let off_min = int(query, "off").unwrap_or(0) as i32;
+    let r = prayers::raw_angles(lat, lon, tz, y, mo, d, fajr, isha, isha_min);
+    let off = off_min as f64 / 60.0;
+    let imsak = r[0] - imsakiya::IMSAK_BEFORE_FAJR;
+    let vals = [imsak + off, r[0] + off, r[1] + off, r[2] + off, r[3] + off, r[4] + off, r[5] + off];
+    let raws: Vec<String> = vals.iter().map(|v| format!("{:.6}", v)).collect();
+    (
+        200,
+        format!(
+            "{{\"ok\":true,\"raw\":[{}]}}",
+            raws.join(",")
         )
         .into_bytes(),
     )

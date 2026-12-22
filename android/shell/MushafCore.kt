@@ -1,5 +1,7 @@
 package com.mushaf.reader
 
+import com.mushaf.reader.core.MushafCore
+
 import android.content.Context
 import java.io.File
 import java.io.FileOutputStream

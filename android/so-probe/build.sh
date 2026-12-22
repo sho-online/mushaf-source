@@ -19,8 +19,6 @@ cp build/probe-unsigned.apk build/probe-dex.apk
 (cd build/dex && zip -q -X ../probe-dex.apk classes.dex)
 rm -rf build/stage && mkdir -p build/stage
 for abi in arm64-v8a x86_64; do
-  # only pack the ABIs that were actually built (CI builds x86_64 for the emulator)
-  [ -f "jniLibs/$abi/libmushaf_core_jni.so" ] || continue
   mkdir -p "build/stage/lib/$abi"
   cp "jniLibs/$abi/libmushaf_core_jni.so" "build/stage/lib/$abi/"
 done
@@ -39,3 +37,4 @@ $BT/apksigner sign --ks "$KS" --ks-pass pass:mushaf123 \
 $BT/apksigner verify build/probe.apk && echo "SIG OK"
 $BT/aapt2 dump badging build/probe.apk 2>/dev/null | head -2
 ls -l build/probe.apk
+
