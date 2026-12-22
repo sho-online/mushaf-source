@@ -1,0 +1,42 @@
+name: mushaf-shell-build
+
+# Compiles the Kotlin shell (the screens, unchanged) against the real SDK.
+# This is the compile gate: it fails on any Kotlin error before an APK is built.
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: source branch
+        default: mushaf-rust
+  push:
+    branches: [main]
+    paths: ['.github/workflows/mushaf-shell-build.yml']
+
+jobs:
+  shell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch the source tree
+        run: |
+          git clone --branch "${{ github.event.inputs.branch || 'mushaf-rust' }}" --depth 1 \
+            https://x-access-token:${{ secrets.MUSHAF_SRC_TOKEN }}@github.com/sho-online/mushaf-source.git src
+
+      - name: Java and Kotlin
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openjdk-17-jdk-headless >/dev/null
+          echo "JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64" >> "$GITHUB_ENV"
+          curl -sSLo /tmp/kotlin.zip https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip
+          unzip -q /tmp/kotlin.zip -d /opt
+          echo "KOTLINC=/opt/kotlinc/bin/kotlinc" >> "$GITHUB_ENV"
+
+      - name: Android build tools
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install \
+            "build-tools;34.0.0" "platforms;android-34" >/dev/null
+
+      - name: Compile the shell
+        run: bash src/shell/build.sh

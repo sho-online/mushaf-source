@@ -1,0 +1,371 @@
+package com.mushaf.reader
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.text.InputType
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONArray
+
+class MainActivity : Activity() {
+
+    private lateinit var store: PageStore
+    private lateinit var bookmarks: Bookmarks
+    private lateinit var pageView: PageView
+    private lateinit var bottomBar: LinearLayout
+    private lateinit var bookmarkMark: BookmarkMark
+    private lateinit var juzCircle: LinearLayout
+    private lateinit var juzTop: TextView
+    private lateinit var juzBot: TextView
+    private lateinit var pageArea: FrameLayout
+    private lateinit var statusView: TextView
+
+    private var page = 1
+    private var downX = 0f
+    private var moved = false
+    private var downTime = 0L
+    private var chromeVisible = true
+
+    private val navy = Color.rgb(59, 58, 85)
+    private val paper = Color.rgb(251, 247, 234)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        try {
+            setup()
+        } catch (t: Throwable) {
+            val tv = TextView(this).apply {
+                text = "حصلت مشكلة وانا بفتح التطبيق\n" + (t.message ?: t.javaClass.name)
+                textSize = 18f
+                setTextColor(Color.rgb(59, 58, 85))
+                gravity = Gravity.CENTER
+                setBackgroundColor(paper)
+                setPadding(dp(24), dp(24), dp(24), dp(24))
+            }
+            setContentView(tv)
+        }
+    }
+
+    private fun setup() {
+        store = PageStore(this)
+        bookmarks = Bookmarks(this)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(paper)
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+
+        pageArea = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        pageView = PageView(this)
+        pageArea.addView(pageView, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        // حالة واضحة بدل الشاشة الفاضية: تحميل / خطأ
+        statusView = TextView(this).apply {
+            textSize = 18f
+            setTextColor(Color.rgb(59, 58, 85))
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            visibility = View.GONE
+        }
+        pageArea.addView(statusView, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER))
+
+        bookmarkMark = BookmarkMark(this).apply { visibility = View.GONE }
+        pageArea.addView(bookmarkMark, FrameLayout.LayoutParams(dp(66), dp(93)))
+
+        juzCircle = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = oval(0xF2FFFFFF.toInt(), 0x8C3B3A55.toInt())
+            addView(TextView(context).apply {
+                juzTop = this
+                text = "الجزء ١"; setTextColor(Color.rgb(42, 41, 66))
+                typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+            })
+            addView(TextView(context).apply {
+                juzBot = this
+                text = "الحزب ١"; setTextColor(Color.rgb(42, 41, 66))
+                typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+            })
+        }
+        pageArea.addView(juzCircle, FrameLayout.LayoutParams(dp(204), dp(204)))
+
+        bottomBar = buildBottomBar()
+
+        root.addView(pageArea)
+        root.addView(bottomBar)
+        setContentView(root)
+
+        pageView.setOnTouchListener(gestures())
+        pageArea.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> positionOverlays() }
+
+        page = bookmarks.lastPage().coerceIn(1, PageStore.PAGE_COUNT)
+        show(page)
+    }
+
+    private fun positionOverlays() {
+        val sx = pageView.scale()
+        if (sx <= 0f) return
+        val ox = pageView.offsetX()
+        val oy = pageView.offsetY()
+        val w = pageView.width.toFloat()
+        val topH = oy + (PageView.TOP_H - PageView.FY0) * sx
+        val leftPad = ox + (PageView.LEFT_W - PageView.FX0) * sx + dp(6)
+        val rightPad = w - (ox + (PageView.RIGHT_X - PageView.FX0) * sx) + dp(6)
+
+        // تحت جوه الإطار: علامة الحفظ شمال، دايرة الجزء/الحزب قصادها يمين
+        val bodyBottom = oy + (PageView.BOT_Y - PageView.FY0) * sx
+        val bmW = dp(22); val bmH = dp(31)
+        val bmLp = FrameLayout.LayoutParams(bmW, bmH)
+        bmLp.gravity = Gravity.TOP or Gravity.START
+        bmLp.leftMargin = leftPad.toInt()
+        bmLp.topMargin = (bodyBottom - bmH - dp(4)).toInt()
+        bookmarkMark.layoutParams = bmLp
+
+        val dsz = dp(56)
+        val lp = FrameLayout.LayoutParams(dsz, dsz)
+        lp.gravity = Gravity.TOP or Gravity.START
+        lp.leftMargin = (w - rightPad - dsz).toInt()
+        lp.topMargin = (bodyBottom - dsz - dp(4)).toInt()
+        val tsPx = 9f * resources.displayMetrics.scaledDensity
+        juzTop.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, tsPx)
+        juzBot.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, tsPx)
+        juzCircle.layoutParams = lp
+    }
+
+    private fun buildBottomBar(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        setBackgroundColor(navy)
+        setPadding(0, dp(2), 0, dp(4))
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(55))
+        val items = listOf(
+            Triple("القائمة", "menu", true),
+            Triple("الورد اليومي", "wird", true),
+            Triple("التركيز", "focus", false),
+            Triple("التلاوة", "recite", false),
+            Triple("العرض", "display", false),
+            Triple("المزيد", "more", false))
+        items.forEachIndexed { i, item ->
+            addView(barItem(item.first, item.second, item.third) { onBarItem(i, item.first) })
+        }
+    }
+
+    private fun barItem(label: String, kind: String, active: Boolean, onClick: () -> Unit): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            val color = if (active) Color.WHITE else Color.rgb(195, 194, 214)
+            addView(BarIcon(context, kind).apply {
+                tint = color
+                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+            })
+            addView(TextView(context).apply {
+                text = label; textSize = 11f; gravity = Gravity.CENTER; setTextColor(color)
+                if (active) typeface = Typeface.DEFAULT_BOLD
+            })
+            setOnClickListener { onClick() }
+        }
+
+    private fun onBarItem(index: Int, label: String) {
+        when (index) {
+            0 -> openMenu()
+            else -> toast("«$label» هيتضاف بعدين")
+        }
+    }
+
+    /** صفحة بداية كل جزء في مصحف الشمرلي (٥٢٢ صفحة). مؤقتة لحد ما خريطة الرأس تتحقق. */
+    private val JUZ_PAGES = intArrayOf(
+        2, 22, 39, 54, 71, 86, 102, 119, 134, 151, 167, 184, 200, 217, 235,
+        252, 269, 285, 302, 320, 337, 354, 371, 390, 406, 424, 441, 460, 478, 498)
+
+    private fun ar(n: Int): String {
+        val d = "٠١٢٣٤٥٦٧٨٩"
+        val s = n.toString()
+        val sb = StringBuilder()
+        for (c in s) sb.append(d[c - '0'])
+        return sb.toString()
+    }
+
+    /** الجزء والحزب من رقم الصفحة. */
+    private fun juzHizb(p: Int): Pair<Int, Int> {
+        var j = 1
+        for (i in JUZ_PAGES.indices) if (p >= JUZ_PAGES[i]) j = i + 1
+        val start = JUZ_PAGES[j - 1]
+        val end = if (j < JUZ_PAGES.size) JUZ_PAGES[j] else PageStore.PAGE_COUNT + 1
+        val hizb = if (p < start + (end - start) / 2) 2 * j - 1 else 2 * j
+        return Pair(j, hizb)
+    }
+
+    private fun show(p: Int) {
+        page = p.coerceIn(1, PageStore.PAGE_COUNT)
+        bookmarks.saveLastPage(page)
+        val (jz, hz) = juzHizb(page)
+        juzTop.text = "الجزء " + ar(jz)
+        juzBot.text = "الحزب " + ar(hz)
+        updateBookmarkMark()
+        positionOverlays()
+        // مفيش انتظار على الـmain thread: نعرض حالة، وبعدين نحط الصورة
+        statusView.visibility = View.VISIBLE
+        statusView.text = "بيتم تحميل صفحة $page…"
+        val asked = page
+        store.load(asked) { bmp, err ->
+            if (asked != page) return@load          // المستخدم قلب الصفحة قبل ما توصل
+            if (bmp != null) {
+                statusView.visibility = View.GONE
+                pageView.setPage(bmp)
+            } else {
+                statusView.visibility = View.VISIBLE
+                statusView.text = "مش قادر أعرض صفحة $asked\n$err\nاضغط على الصفحة للمحاولة تاني"
+                pageView.setPage(null)
+                statusView.setOnClickListener { show(asked) }
+            }
+        }
+    }
+
+    private fun updateBookmarkMark() {
+        val show = chromeVisible && bookmarks.isMarked(page)
+        bookmarkMark.visibility = if (show) View.VISIBLE else View.GONE
+        juzCircle.visibility = if (chromeVisible) View.VISIBLE else View.GONE
+    }
+
+    /** ضغطة على وسط الصفحة: تخفي/تظهر الشريط السفلي والعناصر اللي فوق الصفحة. */
+    private fun toggleChrome() {
+        chromeVisible = !chromeVisible
+        bottomBar.animate().cancel()
+        if (chromeVisible) {
+            bottomBar.visibility = View.VISIBLE
+            bottomBar.alpha = 0f
+            bottomBar.animate().alpha(1f).setDuration(140).start()
+        } else {
+            bottomBar.animate().alpha(0f).setDuration(140).withEndAction {
+                if (!chromeVisible) bottomBar.visibility = View.GONE
+            }.start()
+        }
+        updateBookmarkMark()
+        pageArea.post { positionOverlays() }
+    }
+
+    private fun toggleBookmark() {
+        val added = bookmarks.toggle(page)
+        updateBookmarkMark()
+        toast(if (added) "اتحفظت علامة على صفحة $page" else "اتشالت العلامة")
+    }
+
+    private fun gestures() = View.OnTouchListener { v, e ->
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { downX = e.x; moved = false; downTime = e.eventTime; true }
+            MotionEvent.ACTION_MOVE -> { if (Math.abs(e.x - downX) > dp(24)) moved = true; true }
+            MotionEvent.ACTION_UP -> {
+                val dx = e.x - downX
+                if (Math.abs(dx) > dp(60)) {
+                    if (dx > 0) show(page - 1) else show(page + 1)
+                } else if (!moved) {
+                    val held = e.eventTime - downTime
+                    when {
+                        e.y > v.height - dp(90) -> goToPageDialog()
+                        held > 450L -> toggleBookmark()   // ضغطة طويلة = علامة الحفظ
+                        else -> toggleChrome()            // ضغطة = إخفاء/إظهار الشريط
+                    }
+                }
+                v.performClick(); true
+            }
+            else -> false
+        }
+    }
+
+    private fun goToPageDialog() {
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            hint = "رقم الصفحة (١ - ${PageStore.PAGE_COUNT})"
+            setText(page.toString())
+        }
+        AlertDialog.Builder(this)
+            .setTitle("انتقال لصفحة").setView(input)
+            .setPositiveButton("روح") { _, _ ->
+                val n = input.text.toString().toIntOrNull()
+                if (n != null && n in 1..PageStore.PAGE_COUNT) show(n) else toast("رقم غير صحيح")
+            }
+            .setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun openMenu() {
+        val options = arrayOf("فهرس السور", "علامات الحفظ", "انتقال لصفحة")
+        AlertDialog.Builder(this).setTitle("القائمة")
+            .setItems(options) { _, which ->
+                when (which) { 0 -> surahIndex(); 1 -> bookmarksList(); 2 -> goToPageDialog() }
+            }.show()
+    }
+
+    private fun surahIndex() {
+        val list = loadSurahs()
+        if (list.isEmpty()) { toast("فهرس السور لسه مش متحمّل"); return }
+        val names = list.map { "سورة ${it.first}  —  صفحة ${it.second}" }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("فهرس السور")
+            .setItems(names) { _, which -> show(list[which].second) }.show()
+    }
+
+    private fun bookmarksList() {
+        val pages = bookmarks.all()
+        if (pages.isEmpty()) { toast("مفيش علامات حفظ"); return }
+        AlertDialog.Builder(this).setTitle("علامات الحفظ")
+            .setItems(pages.map { "صفحة $it" }.toTypedArray()) { _, which -> show(pages[which]) }
+            .setNegativeButton("قفل", null).show()
+    }
+
+    private fun loadSurahs(): List<Pair<String, Int>> = try {
+        val text = assets.open("surah_pages.json").bufferedReader().use { it.readText() }
+        val arr = JSONArray(text)
+        (0 until arr.length()).map {
+            arr.getJSONObject(it).getString("name") to arr.getJSONObject(it).getInt("page")
+        }
+    } catch (e: Exception) { emptyList() }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun oval(fill: Int, stroke: Int): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(fill)
+        setStroke(dp(1), stroke)
+    }
+
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+}
+
+/** علامة الحفظ: شكل ribbon بسنّة تحت. */
+class BookmarkMark(context: android.content.Context) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(214, 51, 108) }
+    private val path = Path()
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        path.reset()
+        path.moveTo(0f, 0f)
+        path.lineTo(w, 0f)
+        path.lineTo(w, h)
+        path.lineTo(w / 2f, h * 0.74f)
+        path.lineTo(0f, h)
+        path.close()
+        canvas.drawPath(path, paint)
+    }
+}
