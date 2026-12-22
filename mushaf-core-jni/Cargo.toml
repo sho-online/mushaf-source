@@ -1,0 +1,12 @@
+[package]
+name = "mushaf-core-jni"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "mushaf_core_jni"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni = "0.21"
+mushaf-core = { path = "../mushaf-core" }
