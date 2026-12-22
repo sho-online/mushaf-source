@@ -117,6 +117,19 @@ object Core {
         } catch (t: Throwable) { DoubleArray(6) { Double.NaN } }
     }
 
+
+    /** مواقيت الإمساكية السبعة (ساعات عشرية) من الكور. */
+    fun imsakiyaTimes(lat: Double, lon: Double, tzHours: Double, y: Int, m: Int, d: Int,
+                      fajrAngle: Double, ishaAngle: Double, ishaMinutes: Int, offMin: Int): DoubleArray {
+        val q = "?lat=$lat&lon=$lon&tz=$tzHours&y=$y&m=$m&d=$d" +
+                "&fajr=$fajrAngle&isha=$ishaAngle&ishaMin=$ishaMinutes&off=$offMin"
+        val body = call("GET", "/api/imsakiya/raw" + q) ?: return DoubleArray(7) { Double.NaN }
+        return try {
+            val a = JSONObject(body).getJSONArray("raw")
+            DoubleArray(a.length()) { a.getDouble(it) }
+        } catch (t: Throwable) { DoubleArray(7) { Double.NaN } }
+    }
+
     /** ميلادي → هجري (أم القرى) من الكور. */
     fun toHijri(y: Int, m: Int, d: Int): Triple<Int, Int, Int> {
         val body = call("GET", "/api/hijri?y=$y&m=$m&d=$d") ?: return Triple(0, 0, 0)

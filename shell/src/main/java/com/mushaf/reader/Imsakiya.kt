@@ -51,11 +51,10 @@ object Imsakiya {
 
     /** مواقيت اليوم بالساعات العشرية: إمساك، فجر، شروق، ظهر، عصر، مغرب، عشاء. */
     fun dayTimes(city: City, m: Method, offMin: Int, cal: Calendar): DoubleArray {
-        val r = Prayers.rawAngles(city.lat, city.lon, cal, m.fajr, m.isha, m.ishaMin)
-        val off = offMin / 60.0
-        val imsak = r[0] - IMSAK_BEFORE_FAJR
-        return doubleArrayOf(imsak + off, r[0] + off, r[1] + off, r[2] + off,
-            r[3] + off, r[4] + off, r[5] + off)
+        val tzHours = cal.timeZone.getOffset(cal.timeInMillis).toDouble() / 3600000.0
+        return Core.imsakiyaTimes(city.lat, city.lon, tzHours, cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH),
+            m.fajr, m.isha, m.ishaMin, offMin)
     }
 
     val labels = arrayOf("الإمساك", "الفجر", "الشروق", "الظهر", "العصر", "المغرب", "العشاء")
