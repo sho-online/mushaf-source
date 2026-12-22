@@ -1,9 +1,9 @@
 #!/bin/bash
 set -e
-SDK=$HOME/tools/sdk
+SDK=${ANDROID_HOME:-$HOME/tools/sdk}
 BT=$SDK/build-tools/34.0.0
 PLAT=$SDK/platforms/android-34/android.jar
-export JAVA_HOME=$HOME/tools/jdk-17.0.21.1+2
+export JAVA_HOME=${JAVA_HOME:-$HOME/tools/jdk-17.0.21.1+2}
 export PATH=$JAVA_HOME/bin:$PATH
 cd "$(dirname "$0")"
 rm -rf build gen classes
