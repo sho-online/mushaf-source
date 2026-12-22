@@ -13,7 +13,13 @@ KSTD="$(dirname "$KOTLINC")/../lib/kotlin-stdlib.jar"
 SRC_APK=${1:?usage: build_apk.sh <published.apk> [out.apk]}
 OUT=${2:-build/mushaf-core.apk}
 VER=${VER:-400}
+# Resolve paths before moving, so a relative argument works from any directory.
+case "$SRC_APK" in /*) ;; *) SRC_APK="$PWD/$SRC_APK" ;; esac
+case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac
 cd "$(dirname "$0")"
+echo "published apk: $SRC_APK"
+echo "output: $OUT"
+[ -f "$SRC_APK" ] || { echo "FAIL: published apk not found at $SRC_APK"; exit 1; }
 
 rm -rf build && mkdir -p build/{flats,gen,rclasses,classes,dex,apk}
 echo "--- assets and native libs from the published APK"
