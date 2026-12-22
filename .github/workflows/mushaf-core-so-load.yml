@@ -89,6 +89,10 @@ jobs:
             grep -q "load=ok" probe.log || { echo "FAIL: library did not load"; exit 1; }
             grep -q '"ayahs":6236' probe.log || { echo "FAIL: state did not come back"; exit 1; }
             grep -q '"surah":1' probe.log || { echo "FAIL: surah 1 did not come back"; exit 1; }
+            grep -q 'fajr\":\"5:15' probe.log || { echo "FAIL: prayer times wrong"; exit 1; }
+            grep -q '"hy":1448' probe.log || { echo "FAIL: hijri date wrong"; exit 1; }
+            grep -q 'imsakiya={\"status\":200' probe.log || { echo "FAIL: imsakiya did not answer"; exit 1; }
+            grep -q '"correct":2' probe.log || { echo "FAIL: tasmee grading wrong"; exit 1; }
             grep -q 'after_close={"status":0,"error":"closed"}' probe.log || { echo "FAIL: stale handle not refused"; exit 1; }
             echo "OK: .so loaded on device and answered with real data"
 

@@ -1,7 +1,34 @@
+use crate::hijri;
+use crate::imsakiya::{self, CITIES, METHODS};
+use crate::prayers;
 use crate::store::Store;
 
-pub fn handle_api(store: &Store, method: &str, path: &str, _body: &[u8]) -> (u16, Vec<u8>) {
-    let path = path.split('?').next().unwrap_or(path);
+fn param<'a>(query: &'a str, name: &str) -> Option<&'a str> {
+    for kv in query.split('&') {
+        let mut it = kv.splitn(2, '=');
+        if it.next() == Some(name) {
+            return it.next();
+        }
+    }
+    None
+}
+
+fn num(query: &str, name: &str) -> Option<f64> {
+    param(query, name).and_then(|v| v.parse::<f64>().ok())
+}
+
+fn int(query: &str, name: &str) -> Option<i64> {
+    param(query, name).and_then(|v| v.parse::<i64>().ok())
+}
+
+pub fn handle_api(store: &Store, method: &str, path: &str, body: &[u8]) -> (u16, Vec<u8>) {
+    let (path, query) = match path.split_once('?') {
+        Some((p, q)) => (p, q),
+        None => (path, ""),
+    };
+    if method == "POST" && path.trim_matches('/') == "api/tasmee/align" {
+        return tasmee_align(body);
+    }
     if method != "GET" {
         return (405, b"{\"ok\":false,\"error\":\"method\"}".to_vec());
     }
@@ -31,6 +58,11 @@ pub fn handle_api(store: &Store, method: &str, path: &str, _body: &[u8]) -> (u16
             (Ok(surah), Ok(ayah)) => ayah_json(store, surah, ayah),
             _ => (400, b"{\"ok\":false,\"error\":\"ayah\"}".to_vec()),
         },
+        ["api", "prayers"] => prayers_json(query),
+        ["api", "hijri"] => hijri_json(query),
+        ["api", "imsakiya"] => imsakiya_json(query),
+        ["api", "imsakiya", "cities"] => cities_json(),
+        ["api", "ramadan"] => ramadan_json(query),
         _ => (404, b"{\"ok\":false,\"error\":\"route\"}".to_vec()),
     }
 }
@@ -38,10 +70,7 @@ pub fn handle_api(store: &Store, method: &str, path: &str, _body: &[u8]) -> (u16
 fn raw(store: &Store, rel: &str) -> (u16, Vec<u8>) {
     match store.read_bytes(rel) {
         Some(b) => (200, b),
-        None => (
-            500,
-            format!("{{\"ok\":false,\"error\":\"{}\"}}", esc(rel)).into_bytes(),
-        ),
+        None => (500, format!("{{\"ok\":false,\"error\":\"{}\"}}", esc(rel)).into_bytes()),
     }
 }
 
@@ -98,7 +127,11 @@ fn surah_json(store: &Store, surah: u32) -> (u16, Vec<u8>) {
     let mut out = String::new();
     let mut count = 0usize;
     store.with_quran(|m| {
-        let mut ayat: Vec<(&u32, &String)> = m.iter().filter(|((s, _), _)| *s == surah).map(|(k, v)| (&k.1, v)).collect();
+        let mut ayat: Vec<(&u32, &String)> = m
+            .iter()
+            .filter(|((s, _), _)| *s == surah)
+            .map(|(k, v)| (&k.1, v))
+            .collect();
         ayat.sort_by_key(|(a, _)| **a);
         for (a, t) in ayat {
             if count > 0 {
@@ -219,6 +252,226 @@ fn ayah_json(store: &Store, surah: u32, ayah: u32) -> (u16, Vec<u8>) {
         )
         .into_bytes(),
     )
+}
+
+fn date_of(query: &str) -> (i32, u32, u32) {
+    (
+        int(query, "y").unwrap_or(2026) as i32,
+        int(query, "m").unwrap_or(1) as u32,
+        int(query, "d").unwrap_or(1) as u32,
+    )
+}
+
+fn prayers_json(query: &str) -> (u16, Vec<u8>) {
+    let lat = num(query, "lat").unwrap_or(prayers::DEFAULT_LAT);
+    let lon = num(query, "lon").unwrap_or(prayers::DEFAULT_LON);
+    let tz = num(query, "tz").unwrap_or(0.0);
+    let (y, mo, d) = date_of(query);
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
+        return (400, b"{\"ok\":false,\"error\":\"date\"}".to_vec());
+    }
+    let now_h = num(query, "now").unwrap_or(0.0);
+    let t = prayers::times(lat, lon, tz, y, mo, d, now_h);
+    let raw = prayers::raw(lat, lon, tz, y, mo, d);
+    let raws: Vec<String> = raw.iter().map(|v| format!("{:.6}", v)).collect();
+    (
+        200,
+        format!(
+            "{{\"ok\":true,\"lat\":{},\"lon\":{},\"tz\":{},\"y\":{},\"m\":{},\"d\":{},\"fajr\":\"{}\",\"sunrise\":\"{}\",\"dhuhr\":\"{}\",\"asr\":\"{}\",\"maghrib\":\"{}\",\"isha\":\"{}\",\"next\":\"{}\",\"in\":\"{}\",\"raw\":[{}]}}",
+            lat, lon, tz, y, mo, d,
+            esc(&t.fajr), esc(&t.sunrise), esc(&t.dhuhr), esc(&t.asr), esc(&t.maghrib), esc(&t.isha),
+            esc(&t.next_name), esc(&t.next_in), raws.join(",")
+        )
+        .into_bytes(),
+    )
+}
+
+fn hijri_json(query: &str) -> (u16, Vec<u8>) {
+    let (y, m, d) = date_of(query);
+    let (hy, hm, hd) = hijri::to_hijri(y, m as i32, d as i32);
+    let (gy, gm, gd) = hijri::to_gregorian(hy, hm, hd);
+    let dim = hijri::days_in_month(hy, hm);
+    (
+        200,
+        format!(
+            "{{\"ok\":true,\"y\":{},\"m\":{},\"d\":{},\"hy\":{},\"hm\":{},\"hd\":{},\"back\":[{},{},{}],\"days_in_month\":{}}}",
+            y, m, d, hy, hm, hd, gy, gm, gd, dim
+        )
+        .into_bytes(),
+    )
+}
+
+fn cities_json() -> (u16, Vec<u8>) {
+    let cities: Vec<String> = CITIES
+        .iter()
+        .enumerate()
+        .map(|(i, c)| format!("{{\"i\":{},\"name\":\"{}\",\"lat\":{},\"lon\":{}}}", i, esc(c.name), c.lat, c.lon))
+        .collect();
+    let methods: Vec<String> = METHODS
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            format!(
+                "{{\"i\":{},\"name\":\"{}\",\"fajr\":{},\"isha\":{},\"isha_min\":{}}}",
+                i,
+                esc(m.name),
+                m.fajr,
+                m.isha,
+                m.isha_min
+            )
+        })
+        .collect();
+    (
+        200,
+        format!(
+            "{{\"ok\":true,\"cities\":[{}],\"methods\":[{}]}}",
+            cities.join(","),
+            methods.join(",")
+        )
+        .into_bytes(),
+    )
+}
+
+fn imsakiya_json(query: &str) -> (u16, Vec<u8>) {
+    let city_i = int(query, "city").unwrap_or(0);
+    let method_i = int(query, "method").unwrap_or(0);
+    if city_i < 0 || city_i as usize >= CITIES.len() || method_i < 0 || method_i as usize >= METHODS.len() {
+        return (400, b"{\"ok\":false,\"error\":\"city or method\"}".to_vec());
+    }
+    let city = &CITIES[city_i as usize];
+    let method = &METHODS[method_i as usize];
+    let off = int(query, "off").unwrap_or(0) as i32;
+    let tz = num(query, "tz").unwrap_or(0.0);
+    let (y, mo, d) = date_of(query);
+    let now_h = num(query, "now").unwrap_or(0.0);
+    let t = imsakiya::day_times(city, method, off, tz, y, mo, d);
+    let times: Vec<String> = t
+        .iter()
+        .enumerate()
+        .map(|(i, v)| format!("\"{}\":\"{}\"", esc(imsakiya::LABELS[i]), esc(&imsakiya::hhmm(*v))))
+        .collect();
+    let (label_i, secs) = imsakiya::next_event(city, method, off, tz, y, mo, d, now_h);
+    let (hy, hm, hd) = hijri::to_hijri(y, mo as i32, d as i32);
+    (
+        200,
+        format!(
+            "{{\"ok\":true,\"city\":\"{}\",\"method\":\"{}\",\"off\":{},\"y\":{},\"m\":{},\"d\":{},\"hijri\":[{},{},{}],\"times\":{{{}}},\"next\":\"{}\",\"in_secs\":{},\"countdown\":\"{}\"}}",
+            esc(city.name),
+            esc(method.name),
+            off,
+            y,
+            mo,
+            d,
+            hy,
+            hm,
+            hd,
+            times.join(","),
+            esc(imsakiya::LABELS[label_i]),
+            secs,
+            esc(&imsakiya::clock_of(secs))
+        )
+        .into_bytes(),
+    )
+}
+
+fn ramadan_json(query: &str) -> (u16, Vec<u8>) {
+    let (y, m, d) = date_of(query);
+    let (hy, hm, hd) = hijri::to_hijri(y, m as i32, d as i32);
+    if hm == 9 {
+        return (
+            200,
+            format!(
+                "{{\"ok\":true,\"hy\":{},\"in_ramadan\":true,\"day\":{},\"remaining\":0}}",
+                hy, hd
+            )
+            .into_bytes(),
+        );
+    }
+    // Days until 1 Ramadan, walking forward like the app did.
+    let mut remaining = 0i32;
+    let (mut cy, mut cm, mut cd) = (y, m as i32, d as i32);
+    while remaining < 400 {
+        let (ny, nm, nd) = next_gregorian(cy, cm, cd);
+        cy = ny;
+        cm = nm;
+        cd = nd;
+        remaining += 1;
+        let (_, m2, d2) = hijri::to_hijri(cy, cm, cd);
+        if m2 == 9 && d2 == 1 {
+            break;
+        }
+    }
+    (
+        200,
+        format!(
+            "{{\"ok\":true,\"hy\":{},\"in_ramadan\":false,\"day\":0,\"remaining\":{}}}",
+            hy, remaining
+        )
+        .into_bytes(),
+    )
+}
+
+/// Body: the expected text, a line with ---, then the heard text.
+fn tasmee_align(body: &[u8]) -> (u16, Vec<u8>) {
+    let text = String::from_utf8_lossy(body);
+    let (exp_t, heard_t) = match text.split_once("\n---\n") {
+        Some((a, b)) => (a.to_string(), b.to_string()),
+        None => {
+            return (
+                400,
+                b"{\"ok\":false,\"error\":\"body must be expected\\n---\\nheard\"}".to_vec(),
+            )
+        }
+    };
+    let exp = crate::tasmee::words(&exp_t);
+    let heard = crate::tasmee::words(&heard_t);
+    let status = crate::tasmee::align_status(&exp, &heard);
+    let heard_status = crate::tasmee::align_heard(&exp, &heard);
+    let mut reached = vec![false; exp.len()];
+    let _ = crate::tasmee::align_status_reached(&exp, &heard, &mut reached);
+    let mism = crate::tasmee::mismatch(&exp, &heard);
+    let correct = status.iter().filter(|s| **s == 0).count();
+    let close = status.iter().filter(|s| **s == 1).count();
+    let wrong = status.iter().filter(|s| **s == 2).count();
+    let ji = |v: &[i32]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",");
+    let jb = |v: &[bool]| v.iter().map(|b| if *b { "1" } else { "0" }).collect::<Vec<_>>().join(",");
+    (
+        200,
+        format!(
+            "{{\"ok\":true,\"expected_words\":{},\"heard_words\":{},\"correct\":{},\"close\":{},\"wrong\":{},\"status\":[{}],\"heard\":[{}],\"reached\":[{}],\"mismatch\":[{}]}}",
+            exp.len(),
+            heard.len(),
+            correct,
+            close,
+            wrong,
+            ji(&status),
+            ji(&heard_status),
+            jb(&reached),
+            jb(&mism)
+        )
+        .into_bytes(),
+    )
+}
+
+fn next_gregorian(y: i32, m: i32, d: i32) -> (i32, i32, i32) {
+    let dim = match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ => {
+            if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+    };
+    if d < dim {
+        (y, m, d + 1)
+    } else if m < 12 {
+        (y, m + 1, 1)
+    } else {
+        (y + 1, 1, 1)
+    }
 }
 
 pub fn esc(s: &str) -> String {

@@ -6,6 +6,10 @@
 
 pub mod api;
 pub mod boxes;
+pub mod hijri;
+pub mod imsakiya;
+pub mod prayers;
+pub mod tasmee;
 pub mod store;
 
 pub use store::Store;

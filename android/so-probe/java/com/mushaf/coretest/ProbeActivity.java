@@ -48,6 +48,13 @@ public class ProbeActivity extends Activity {
             say("state=" + MushafCore.call(h, "GET", "/api/state", ""));
             String q = MushafCore.call(h, "GET", "/api/quran/1", "");
             say("quran1=" + (q.length() > 300 ? q.substring(0, 300) : q));
+            say("prayers=" + MushafCore.call(h, "GET",
+                "/api/prayers?lat=30.68&lon=31.30&tz=2&y=2026&m=12&d=22&now=13.9", ""));
+            say("hijri=" + MushafCore.call(h, "GET", "/api/hijri?y=2026&m=12&d=22", ""));
+            say("imsakiya=" + MushafCore.call(h, "GET",
+                "/api/imsakiya?city=1&method=0&off=0&tz=2&y=2026&m=12&d=22&now=13.9", ""));
+            say("tasmee=" + MushafCore.call(h, "POST", "/api/tasmee/align",
+                "\u0625\u0650\u064a\u0651\u064e\u0627\u0643\u064e \u0646\u064e\u0639\u0652\u0628\u064f\u062f\u064f \u0648\u064e\u0625\u0650\u064a\u0651\u064e\u0627\u0643\u064e \u0646\u064e\u0633\u0652\u062a\u064e\u0639\u0650\u064a\u0646\u064f\n---\n\u0625\u064a\u0627\u0643 \u0646\u0639\u0628\u062f"));
             MushafCore.close(h);
             say("after_close=" + MushafCore.call(h, "GET", "/api/health", ""));
         } catch (Throwable t) {
