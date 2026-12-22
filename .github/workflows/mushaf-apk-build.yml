@@ -1,0 +1,92 @@
+name: mushaf-apk-build
+
+# Builds the whole APK: the Rust core, the Kotlin shell, and the page assets
+# taken from the published APK itself. Uploads the APK as an artifact.
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: source branch
+        default: mushaf-rust
+  push:
+    branches: [main]
+    paths: ['.github/workflows/mushaf-apk-build.yml']
+
+concurrency:
+  group: mushaf-apk-build
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch the source tree
+        run: |
+          git clone --branch "${{ github.event.inputs.branch || 'mushaf-rust' }}" --depth 1 \
+            https://x-access-token:${{ secrets.MUSHAF_SRC_TOKEN }}@github.com/sho-online/mushaf-source.git src
+
+      - name: Java and Kotlin
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openjdk-17-jdk-headless >/dev/null
+          echo "JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64" >> "$GITHUB_ENV"
+          curl -sSLo /tmp/kotlin.zip https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip
+          unzip -q /tmp/kotlin.zip -d /opt
+          echo "KOTLINC=/opt/kotlinc/bin/kotlinc" >> "$GITHUB_ENV"
+
+      - name: Rust and NDK
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install \
+            "ndk;27.0.12077973" "build-tools;34.0.0" "platforms;android-34" >/dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+
+      - name: Build libmushaf_core_jni.so (arm64)
+        run: |
+          set -e
+          TC="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          cd src
+          rm -f .cargo/config.toml
+          export CC_aarch64_linux_android="$TC/aarch64-linux-android24-clang"
+          export AR_aarch64_linux_android="$TC/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TC/aarch64-linux-android24-clang"
+          cargo build --release -p mushaf-core-jni --target aarch64-linux-android
+          ls -l target/aarch64-linux-android/release/libmushaf_core_jni.so
+
+      - name: Published APK (assets + native libs)
+        run: |
+          mkdir -p src/dist
+          curl -sSL -o src/dist/published.apk \
+            https://github.com/sho-online/sho-downloads/releases/download/mushaf/mushaf.apk
+          ls -l src/dist/published.apk
+
+      - name: Build the APK (unsigned)
+        run: |
+          cd src
+          VER=400 bash shell/build_apk.sh dist/published.apk dist/mushaf-core-unsigned.apk
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mushaf-core-apk
+          path: src/dist/mushaf-core-unsigned.apk
+          retention-days: 14
+
+      # The real release key never leaves the build machine. The unsigned APK is
+      # published here so it can be fetched and signed with the same key as v302.
+      - name: Publish the unsigned APK as a release asset
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd src
+          gh release view core-build --repo sho-online/mushaf-source >/dev/null 2>&1 \
+            || gh release create core-build --repo sho-online/mushaf-source \
+                 --title "core build" --notes "unsigned APK from mushaf-apk-build"
+          gh release upload core-build dist/mushaf-core-unsigned.apk \
+            --repo sho-online/mushaf-source --clobber
