@@ -438,173 +438,61 @@ object WordMatch {
     }
 
 
-    /** نفس المحاذاة بس بترجّع حالة كل كلمة **مسموعة** عشان التلوين اللايف. */
-    fun alignHeard(expected: List<String>, heard: List<String>): IntArray {
-        val n = expected.size
-        val m = heard.size
-        val out = IntArray(m) { 2 }
-        if (n == 0 || m == 0) return out
-        val a = expected.map { norm(it) }
-        val b = heard.map { norm(it) }
-        val sub = Array(n) { i -> DoubleArray(m) { j ->
-            val c = charCost(a[i], b[j])
-            Math.min(1.0, c / Math.max(1, Math.max(a[i].length, b[j].length)))
-        } }
-        val d = Array(n + 1) { DoubleArray(m + 1) }
-        for (i in 0..n) d[i][0] = i.toDouble()
-        for (j in 0..m) d[0][j] = j.toDouble()
-        for (i in 1..n) for (j in 1..m) {
-            d[i][j] = Math.min(d[i - 1][j - 1] + sub[i - 1][j - 1],
-                Math.min(d[i - 1][j] + 1.0, d[i][j - 1] + 1.0))
-        }
-        var i = n
-        var j = m
-        while (j > 0) {
-            if (i == 0) { out[j - 1] = 2; j--; continue }
-            val s0 = sub[i - 1][j - 1]
-            if (Math.abs(d[i][j] - (d[i - 1][j - 1] + s0)) < 1e-9) {
-                out[j - 1] = when {
-                    a[i - 1] == b[j - 1] -> 0
-                    s0 <= 0.34 -> 1
-                    else -> 2
-                }
-                i--; j--
-            } else if (Math.abs(d[i][j] - (d[i][j - 1] + 1.0)) < 1e-9) {
-                out[j - 1] = 2; j--
-            } else i--
-        }
+    // ---- المحاذاة نفسها بقت في الكور (mushaf-core) ----
+    // norm/similar/charCost/words فاضلين هنا لأنهم بيتنادوا آلاف المرات في حلقات
+    // المسح المباشر، والكور بيستخدم نفس القواعد بالحرف (متطابقة ومتحققة).
+    private var lastE: List<String>? = null
+    private var lastH: List<String>? = null
+    private var lastJson: org.json.JSONObject? = null
+
+    private fun alignJson(expected: List<String>, heard: List<String>): org.json.JSONObject? {
+        val le = lastE
+        val lh = lastH
+        if (le == expected && lh == heard) return lastJson
+        val body = expected.joinToString("\n") + "\n---\n" + heard.joinToString("\n")
+        val raw = Core.call("POST", "/api/tasmee/align", body) ?: return null
+        val o = try { org.json.JSONObject(raw) } catch (t: Throwable) { return null }
+        lastE = expected
+        lastH = heard
+        lastJson = o
+        return o
+    }
+
+    private fun arr(o: org.json.JSONObject?, name: String, size: Int): IntArray {
+        val out = IntArray(size) { 2 }
+        if (o == null) return out
+        val a = o.optJSONArray(name) ?: return out
+        for (i in 0 until minOf(size, a.length())) out[i] = a.optInt(i, 2)
         return out
     }
 
-    /** حالة كل كلمة متوقعة: ٠ = مطابقة، ١ = قريبة، ٢ = غلط. */
-    fun alignStatus(expected: List<String>, heard: List<String>): IntArray {
-        val n = expected.size
-        val m = heard.size
-        val out = IntArray(n) { 2 }
-        if (n == 0) return out
-        if (m == 0) return out
-        val a = expected.map { norm(it) }
-        val b = heard.map { norm(it) }
-        // كلفة الاستبدال بين كلمة متوقعة وكلمة مسموعة
-        val sub = Array(n) { i -> DoubleArray(m) { j ->
-            val c = charCost(a[i], b[j])
-            Math.min(1.0, c / Math.max(1, Math.max(a[i].length, b[j].length)))
-        } }
-        val d = Array(n + 1) { DoubleArray(m + 1) }
-        for (i in 0..n) d[i][0] = i.toDouble()
-        for (j in 0..m) d[0][j] = j.toDouble()
-        for (i in 1..n) for (j in 1..m) {
-            d[i][j] = Math.min(d[i - 1][j - 1] + sub[i - 1][j - 1],
-                Math.min(d[i - 1][j] + 1.0, d[i][j - 1] + 1.0))
-        }
-        var i = n; var j = m
-        while (i > 0) {
-            if (j == 0) { out[i - 1] = 2; i--; continue }
-            val s0 = sub[i - 1][j - 1]
-            if (Math.abs(d[i][j] - (d[i - 1][j - 1] + s0)) < 1e-9) {
-                out[i - 1] = when {
-                    a[i - 1] == b[j - 1] -> 0
-                    s0 <= 0.34 -> 1
-                    else -> 2
-                }
-                i--; j--
-            } else if (Math.abs(d[i][j] - (d[i - 1][j] + 1.0)) < 1e-9) {
-                out[i - 1] = 2; i--
-            } else j--
-        }
-        return out
-    }
+    /** حالة كل كلمة مسموعة (للتلوين اللايف) — من الكور. */
+    fun alignHeard(expected: List<String>, heard: List<String>): IntArray =
+        arr(alignJson(expected, heard), "heard", heard.size)
 
-    /**
-     * زي alignStatus بالظبط، بس بترجّع كمان `reached`: كل كلمة متوقعة المحاذاة عدّت عليها
-     * (اتقالت صح، أو اتقالت غلط، أو اتخطاها القارئ). الكلمات اللي لسه ماتعرضتلهاش reached=false.
-     */
-    fun alignStatusReached(expected: List<String>, heard: List<String>, reached: BooleanArray): IntArray {
-        val n = expected.size
-        val m = heard.size
-        val out = IntArray(n) { 2 }
+    /** حالة كل كلمة متوقعة: ٠ = مطابقة، ١ = قريبة، ٢ = غلط — من الكور. */
+    fun alignStatus(expected: List<String>, heard: List<String>): IntArray =
+        arr(alignJson(expected, heard), "status", expected.size)
+
+    /** زي alignStatus وكمان بيعلّم الكلمات اللي المحاذاة عدّت عليها. */
+    fun alignStatusReached(expected: List<String>, heard: List<String>,
+                           reached: BooleanArray): IntArray {
+        val o = alignJson(expected, heard)
+        val st = arr(o, "status", expected.size)
         for (k in reached.indices) reached[k] = false
-        if (n == 0) return out
-        if (m == 0) return out
-        val a = expected.map { norm(it) }
-        val b = heard.map { norm(it) }
-        val sub = Array(n) { i -> DoubleArray(m) { j ->
-            val c = charCost(a[i], b[j])
-            Math.min(1.0, c / Math.max(1, Math.max(a[i].length, b[j].length)))
-        } }
-        val d = Array(n + 1) { DoubleArray(m + 1) }
-        for (i in 0..n) d[i][0] = i.toDouble()
-        for (j in 0..m) d[0][j] = j.toDouble()
-        for (i in 1..n) for (j in 1..m) {
-            d[i][j] = Math.min(d[i - 1][j - 1] + sub[i - 1][j - 1],
-                Math.min(d[i - 1][j] + 1.0, d[i][j - 1] + 1.0))
+        val r = o?.optJSONArray("reached")
+        if (r != null) {
+            for (k in 0 until minOf(reached.size, r.length())) reached[k] = r.optInt(k, 0) == 1
         }
-        var i = n; var j = m
-        while (i > 0) {
-            if (j == 0) { out[i - 1] = 2; reached[i - 1] = true; i--; continue }
-            val s0 = sub[i - 1][j - 1]
-            if (Math.abs(d[i][j] - (d[i - 1][j - 1] + s0)) < 1e-9) {
-                out[i - 1] = when {
-                    a[i - 1] == b[j - 1] -> 0
-                    s0 <= 0.34 -> 1
-                    else -> 2
-                }
-                reached[i - 1] = true
-                i--; j--
-            } else if (Math.abs(d[i][j] - (d[i - 1][j] + 1.0)) < 1e-9) {
-                out[i - 1] = 2; reached[i - 1] = true; i--
-            } else j--
-        }
-        return out
+        return st
     }
 
+    /** الكلمات الغلط (بس لما يكون كلمتين ورا بعض) — من الكور. */
     fun mismatch(expected: List<String>, heard: List<String>): BooleanArray {
-        val n = expected.size
-        val m = heard.size
-        val bad = BooleanArray(n)
-        if (n == 0) return bad
-        val a = expected.map { norm(it) }
-        val b = heard.map { norm(it) }
-        val d = Array(n + 1) { IntArray(m + 1) }
-        for (i in 0..n) d[i][0] = i
-        for (j in 0..m) d[0][j] = j
-        for (i in 1..n) {
-            for (j in 1..m) {
-                val sub = d[i - 1][j - 1] + if (similar(a[i - 1], b[j - 1])) 0 else 1
-                val del = d[i - 1][j] + 1
-                val ins = d[i][j - 1] + 1
-                d[i][j] = Math.min(sub, Math.min(del, ins))
-            }
-        }
-        var i = n
-        var j = m
-        while (i > 0) {
-            // لو خلص كلام المسموع (j = 0) مفيش مقارنة تتحد، والباقي كله ناقص
-            if (j == 0) {
-                bad[i - 1] = true
-                i -= 1
-                continue
-            }
-            val sub = d[i - 1][j - 1] + if (similar(a[i - 1], b[j - 1])) 0 else 1
-            if (d[i][j] == sub) {
-                if (!similar(a[i - 1], b[j - 1])) bad[i - 1] = true
-                i -= 1
-                j -= 1
-            } else if (d[i][j] == d[i - 1][j] + 1) {
-                bad[i - 1] = true      // الكلمة ناقصة من التسميع
-                i -= 1
-            } else {
-                j -= 1                 // كلمة زيادة في التسميع
-            }
-        }
-        // كلمة واحدة مش متطابقة غالبًا غلطة تعرّف مش غلطة حفظ — بنعلّم بس لما كلمتين ورا بعض
-        val out = BooleanArray(n)
-        for (i in 0 until n) {
-            if (!bad[i]) continue
-            val prev = i > 0 && bad[i - 1]
-            val next = i + 1 < n && bad[i + 1]
-            out[i] = prev || next
-        }
+        val out = BooleanArray(expected.size)
+        val o = alignJson(expected, heard) ?: return out
+        val a = o.optJSONArray("mismatch") ?: return out
+        for (k in 0 until minOf(out.size, a.length())) out[k] = a.optInt(k, 0) == 1
         return out
     }
 }

@@ -36,7 +36,8 @@ fi
 
 echo "--- aapt2"
 "$BT/aapt2" compile --dir src/main/res -o build/flats
-sed -E "s/android:versionCode=\"[0-9]+\"/android:versionCode=\"$VER\"/" src/main/AndroidManifest.xml > build/AndroidManifest.xml
+sed -E "s/android:versionCode=\"[0-9]+\"/android:versionCode=\"$VER\"/; s/android:versionName=\"[0-9]+\"/android:versionName=\"$VER\"/" \
+  src/main/AndroidManifest.xml > build/AndroidManifest.xml
 "$BT/aapt2" link -o build/unsigned.apk -I "$PLAT" --manifest build/AndroidManifest.xml \
   -A build/apk/assets --min-sdk-version 24 --target-sdk-version 34 --java build/gen \
   --custom-package com.mushaf.reader $(find build/flats -name '*.flat')

@@ -1,8 +1,5 @@
 name: mushaf-apk-build
 
-permissions:
-  contents: write
-
 # Builds the whole APK: the Rust core, the Kotlin shell, and the page assets
 # taken from the published APK itself. Uploads the APK as an artifact.
 
