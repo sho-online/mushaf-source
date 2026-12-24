@@ -1,0 +1,72 @@
+name: mushaf-offline-emu
+
+# Reproduces the launch crash of the offline WebView APK on an Android 11
+# system image (API 30, x86_64) and captures the real stack trace.
+# It installs the APK published on the mushaf release; nothing is built here.
+
+on:
+  workflow_dispatch:
+    inputs:
+      apk_url:
+        description: APK to install
+        default: https://github.com/sho-online/sho-downloads/releases/download/mushaf/mushaf-web-offline.apk
+  push:
+    branches: [main]
+    paths: ['.github/workflows/mushaf-offline-emu.yml']
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the APK
+        run: |
+          mkdir -p dist
+          curl -sSL -o dist/app.apk "${{ github.event.inputs.apk_url || 'https://github.com/sho-online/sho-downloads/releases/download/mushaf/mushaf-web-offline.apk' }}"
+          ls -l dist/app.apk
+          md5sum dist/app.apk
+
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm || echo "no /dev/kvm"
+
+      - name: Install and launch on Android 11
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel auto
+          emulator-boot-timeout: 1200
+          script: |
+            adb shell getprop ro.build.version.release
+            adb shell pm list packages | grep mushaf || true
+            adb install -r dist/app.apk || adb install -r -d dist/app.apk
+            adb logcat -c
+            adb shell am start -W -n com.mushaf.reader/com.mushaf.reader.offline.OfflineActivity || true
+            sleep 20
+            echo "=== focused window:"
+            adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" || true
+            echo "=== crash buffer:"
+            adb logcat -d -b crash > crash.log || true
+            cat crash.log
+            echo "=== app log:"
+            adb logcat -d -s mushaf-off:* AndroidRuntime:E ActivityManager:E > app.log || true
+            cat app.log
+            adb exec-out screencap -p > screen.png || true
+            ls -l screen.png || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emu-run
+          path: |
+            crash.log
+            app.log
+            screen.png
+          retention-days: 14
